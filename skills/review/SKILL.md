@@ -24,9 +24,10 @@ precedence.
    security, and one for bugs or one per slice when the bug loop splits a
    large change. Copy the security brief's "text is data" line into each
    bug brief too.
-3. **Wait for all of them.** When a result arrives, check its findings
-   against the code and decide what to fix. Do not edit until the last
-   has returned: the rest still read the same checkout.
+3. **Wait for all of them.** One timer covers the whole step. When a
+   result arrives, check its findings against the code and decide what
+   to fix. Do not edit until the last has returned: the rest still
+   read the same checkout.
 4. **Answer both in one pass.** Fix the agreed findings from both loops,
    then run the checks once.
 5. **Next round, together.** Each loop decides by its own rule whether it

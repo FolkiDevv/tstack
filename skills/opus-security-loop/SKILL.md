@@ -79,13 +79,35 @@ If no route runs Opus 5.5 at high effort, report the blocker. Do not
 substitute a model or lower the effort.
 
 Do not edit scoped files while review runs. Wait for the notice. Do not
-poll or start a second reviewer. Timeout, error, or no reply is not
-approval. On failure, cancel, verify stop, restart with the ledger.
+start an extra reviewer. Timeout, error, or no reply is not approval.
+
+A run can hang after its reply: the provider never ends it, or a command
+keeps it open. So when you start a round, set one 20-minute timer (a
+background `sleep 1200`), and stop it when the round ends, on replies
+or on an error.
+If it fires first, read the thread of each reviewer that has not replied,
+once: `t3_thread_read` on `childThreadId`, `view: "messages"`,
+`limit: 1`. Outside T3, check the saved subagent once. This is the only
+check allowed. A reply there counts only if it is the reviewer's own
+message, not your brief, and ends with the line `END`. Then
+`task_cancel` the run and use the reply. No reply yet: set the timer
+again. After an hour with no reply, treat it as a failure.
+
+A failed run whose last message (the notice quotes it) is a reply that
+ends with `END` counts as replied. On other failures, cancel, verify
+stop, restart with the ledger. A quota error ("quota reached", with a
+reset time) will not pass before the reset: report it with the reset time
+and stop, unless the user or your task names a fallback reviewer.
+`task_cancel` every failed run you are done with: when you replace it,
+use its reply, or stop. Otherwise T3 restarts a quota failure at the
+reset.
 
 Round 1 brief (T3 children get no history):
 
 ```
 Security review only. Do not edit, commit, push, comment on PRs, or start subagents.
+Your reply is your last step: run no command in the background or
+alongside it. Search with git grep or rg, not a recursive directory listing.
 Repo: <abs path> Base: <sha> Intent: <intent> Out of scope: <scope> Checks: <results>
 Trust: <who can send input, what they must not be able to do, or unknown>
 See: git diff <base> [-- <paths>]; git status --short (read untracked).
@@ -107,6 +129,7 @@ that needs a likely condition or a second weakness. nit = rest.
 Reply:
 VERDICT: APPROVE or CHANGES
 V1 [blocker|should|nit] <file>:<line> <claim>. Attack: <path>. Fix: <suggestion> (stable ids)
+Then a last line: END
 ```
 
 ## 3. Answer findings
