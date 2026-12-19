@@ -23,18 +23,17 @@ not.
 | `takeover` | "take over" | Finishes someone else's PR, branch, or agent thread, and keeps their credit. |
 | `babysit-pr` | "babysit" | Watches a PR through CI and review bots, and fixes the real findings. |
 | `modernize` | "modernize" | Rebases an old PR and decides if it should still exist. |
+| `catch-up` | "catch up" | Gets you back into an old thread: drops and cleans up obsolete work, or modernizes it and summarizes where it stands. |
 | `leaving-pr-comments` | (automatic) | Formats comments that an agent posts on your behalf. |
 
 Some skills call others. Install the ones they need too:
 
-- `full-send` uses `review`, `file-pr`, and `babysit-pr`, and `opus-review`
-  for large changes.
-- `full-stop` uses `full-send`, and through it `review`, `opus-review`,
-  `file-pr`, and `babysit-pr`.
+- `full-send` and `full-stop` use `review`, `babysit-pr`, and `opus-review`
+  for large changes. `full-stop` points to `full-send` for the review step.
 - `review` uses `neon-loop` and `neon-security-loop`.
 - `opus-review` uses `review`, `opus-loop`, and `opus-security-loop`.
 - `takeover` uses `modernize`, `file-pr`, `babysit-pr`, and `leaving-pr-comments`.
-- `file-pr`, `babysit-pr`, and `modernize` use `leaving-pr-comments`.
+- `file-pr`, `babysit-pr`, `modernize`, and `catch-up` use `leaving-pr-comments`.
 - `babysit-pr` also uses `review`, for fixes it makes after the PR is filed.
 
 ## Install
