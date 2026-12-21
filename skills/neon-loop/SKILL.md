@@ -9,21 +9,13 @@ This is a workflow for making your code changes more correct before (or
 sometimes after) filing a pull request. tl;dr - use Google's Gemini Neon at
 medium reasoning effort to review your code in a loop.
 
-Make the most minimal possible changes to appease the Neon reviewer. Be careful
-of scope creep and don't be scared to push back.
+Verify reported failures independently before changing code.
 
-## Budget
+## Shared budget
 
-- Default: 3 rounds total. Round 1 is full. Later rounds check only
-  changed code and open findings.
-- Extend to 5 only for security, permissions, auth, data loss, or
-  state/concurrency, while a blocker or should stays open with evidence. Or when
-  the user asks.
-- Stop early if a round returns only nits. Declined nits and comment,
-  doc, or format-only fixes need no new round.
-- One reviewer per change, or one per slice of a large change (step 2).
-  Neon must not start subagents or reviewers.
-- Keep a ledger: id, severity, outcome, usage if returned. Never guess it.
+Read the [shared review policy](../review/references/policy.md). Include its scoring brief in
+every delegation. Share its ledger and two-pass limit with all other
+reviewers and PR follow-ups. No reviewer may start another reviewer.
 
 ## 1. Scope
 
@@ -131,21 +123,10 @@ Find bugs, broken callers, mismatch with intent. For each changed path ask:
 - Does an older path do the same job? What does it check that this one does not?
 - Input it does not expect: empty, repeated, other case or encoding, several items?
 Skip style unless it hides a bug. Do not review the files under "Skip".
-Hold to the smallest change. Flag code, tests, or guards the intent does
-not need.
-Rate by what goes wrong, not how often: lost data, wrong state that stays,
-or a stuck screen is a should even when rare. Small perf, extra compat,
-cosmetic: nits.
-If several findings share one cause, report the cause once.
-Do not raise a finding from "Declined before" again, in other words or at
-a nearby line either.
-A blocker or should needs the input or the sequence of events that gives
-the wrong result. Follow the call path to find it. None: nit.
-blocker = intended case wrong. should = real bug callers will hit, in intent. nit = rest.
-Reply:
-VERDICT: APPROVE or CHANGES
-S1 [blocker|should|nit] <file>:<line> <claim>. Fails when: <input or events>. Fix: <suggestion> (stable ids)
-Then a last line: END
+Use the attached scoring rubric. Only report new or worsened failures.
+Return each ID with path:line, impact N/10, confidence N/10, trigger,
+expected vs actual behavior, evidence and a targeted check. Group by cause.
+End with VERDICT APPROVE or BLOCK and a final line containing only END.
 ```
 
 Large change: over about 800 changed lines, skipped files not counted,
@@ -159,37 +140,18 @@ Wait for all of them before you edit. One step is one round, whatever the
 number of slices. A next round goes only to slices with an open finding or
 changed code.
 
-## 3. Answer findings
+## 3. Decide and recheck
 
-Check each finding and severity yourself. Rate it by what goes wrong, not
-how often: lost data, wrong state that stays, or a stuck screen is a
-should even when rare. Small cost, extra compat, or cosmetic is a nit,
-whatever label it came with.
+Apply the shared policy to every candidate. Check the trigger, code and
+counterevidence yourself. Record both scores and why each ID is fixed,
+refuted, deferred or blocked. Batch only verified blocking fixes. Run
+targeted checks and compare production diff size to the original.
 
-- Agree: smallest fix. Prefer delete or narrow over new lock, cache,
-  helper, or option. Fix the case that happened. Add one focused test
-  that fails without the fix, if intent needs it.
-- Disagree: say why, with evidence (file:line, test, output).
-- Out of scope or nit: decline in one line. List as follow-up.
-
-Update the ledger. Re-run checks and `git diff --shortstat <base>`. If
-review grew the diff, cut first. Do not agree just to end the loop.
-
-## 4. Next round
-
-Start one only if budget remains and a blocker or should is open, behavior code
-changed, or approval does not cover the current behavior diff. Use a fresh
-`delegate_task` in T3, or follow up the saved native ID. Send the round 1 brief,
-the ledger (`fixed:` / `disagree:` / `declined:` + evidence), the same base
-diff, and the change since last round. Tell Neon: open ids and changed code only.
-Mark each old id `resolved` or `still open: <reason>`.
-
-## 5. Stop and ship
-
-Agreed: APPROVE on the current behavior diff, no blocker or should open,
-no concern of your own. Stuck: an item stays disputed after two replies,
-or budget ends. Show both sides in 2-3 lines each. The user decides.
-Budget end is not approval.
+If behavior changed and a pass remains, send a fresh reviewer the initial
+brief, ledger and delta. Limit the recheck to affected behavior and open IDs.
+Stop after pass two. Report incomplete coverage, an unresolved serious risk
+or a remaining blocker to the user with the exact evidence needed. Never
+claim a reviewer approved if its actual verdict differs.
 
 Do not push during the loop. Push after agreement only if the user asked
 to push, ship, or update the PR. If you push to a PR, add above the model

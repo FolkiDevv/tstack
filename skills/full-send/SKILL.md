@@ -24,12 +24,12 @@ Only assume this autonomy when the user explicitly says "full send".
 2. **Prove it:** Verify every change directly (repro before/after, repo checks,
    or running the app for UI/runtime work). Delete temporary repro tests unless
    they clear the repo's testing bar.
-3. **Get feedback:** Use the `review` skill to verify changes. If the change
-   is large enough for `neon-loop` to split it into slices, run the
-   `opus-review` skill on the result after `review` agrees: the two models
-   find different bugs. If the Opus reviewers cannot run or stop running, say
-   so in the report and go on. If you already made fixes for them, first run
-   `review` again as a new run that covers those fixes.
+3. **Get feedback.** Use `review` with the [shared review policy](../review/references/policy.md).
+   For a large change needing slices, include `opus-review` in the same
+   first pass. Report unavailable reviewers. Apply one budget across all
+   models, fixes and PR follow-ups. Do not start a fresh review after each
+   fix.
+
 4. **Open the PR:** Rebase onto the latest default branch and open a real PR
    (not a draft) with a short problem/fix summary, a Verification note
    (`Tests kept: none` is fine), and your model/harness blurb. Attach
@@ -51,7 +51,8 @@ All true on the latest commit:
 - `review` covered every behavior fix made after filing the PR (see
   `babysit-pr`).
 - Required checks are green and review bots finished (each finding fixed or
-  dismissed with a reason; ignore bot "needs human review" stamps if confident).
+  dismissed with evidence). Verify the trusted decision on this head and all
+  required approvals. A missing decision cannot be inferred from green CI.
 - No human review still requests changes.
 - Branch is up to date with the default branch and mergeable (`BEHIND` or
   `DIRTY` means rebase and re-verify).

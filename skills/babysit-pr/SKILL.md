@@ -37,15 +37,14 @@ when GraphQL is low.
   the repo's testing bar, and prefer deleting or narrowing code. If review
   fixes start growing the PR meaningfully, stop immediately and check with the
   user.
-- Before you push a fix that changes behavior, run the `review` skill on the
-  fix alone. The base is the pushed PR head, so review before you rebase.
-  List each fix in the intent, and add to the briefs: `This diff is a set of
-  fixes. Check each fix, and what it changes for the code around it.` Fixes
-  for bot findings break the code next to them, and the bots report that only
-  after the push. Comment, doc, and format-only fixes need no review, unless
-  an agent or a tool obeys the text: agent instructions, prompts, and comments
-  that switch a check off. If the review cannot run, push the fix, say in the
-  report that it went unreviewed, and do not merge the PR without the user.
+- Apply the [shared review policy](../review/references/policy.md). Preserve the existing
+  ledger and budget. Read the actual current-head status, approval,
+  report and threads together, even after a skipped-bot notification.
+  A scored advisory never requires a push. Verify blockers, batch fixes,
+  then use only the remaining focused pass for behavior changes. For an
+  incorrect finding, supply counterevidence without an empty push. If
+  coverage is incomplete or a blocker remains after pass two, stop and
+  report it. Never treat a generic stamp as an approval.
 
 ## Base branch and merge
 

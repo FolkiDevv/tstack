@@ -24,7 +24,7 @@ merge it.
 2. **Prove it:** Verify every change directly (repro before/after, repo checks,
    or running the app for UI/runtime work). Delete temporary repro tests unless
    they clear the repo's testing bar.
-3. **Get feedback:** Run `review`, and `opus-review` for large changes, as in
+3. **Get feedback.** Share the [shared review policy](../review/references/policy.md) ledger. Run `review`, and `opus-review` for large changes, as in
    step 3 of [full-send](../full-send/SKILL.md).
 4. **Open the PR:** Rebase onto the latest default branch and open a real PR
    (not a draft) with a short problem/fix summary, a Verification note

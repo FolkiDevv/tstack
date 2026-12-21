@@ -12,19 +12,17 @@ Run three read-only delegates in parallel (one flagship model from each of
 three different providers at high reasoning effort, such as Claude Opus, GPT
 Sol, and Gemini Pro, or whichever models the user names).
 
-For code reviews or `council N`, ask each delegate for a score out of 10. Tell
-them to flag low-value or redundant tests and not deduct points for missing
-permanent tests on narrow fixes or UI polish when proof is provided.
+Read the [shared review policy](../review/references/policy.md). Include its scoring brief in
+all three requests. Require impact and confidence on each finding. Preserve
+each delegate’s separate overall PR score for comparison and any explicit
+`council N` goal. Never use an average to waive a blocker.
 
 ## Running rounds
 
-- Verify each delegate's findings against the code as results arrive, but do
-  not edit files until all delegates finish the round.
-- Fix real bugs and run fresh rounds until every delegate hits `N/10` (or is
-  satisfied).
-- Fight scope creep: never add tests or helpers just to chase nits or higher
-  scores. If the PR size starts to grow meaningfully from review changes, stop
-  immediately and check with the user.
+Verify candidates independently. Wait for all delegates before editing.
+Use one ledger, batch verified blockers, then recheck affected behavior once.
+If a requested overall score is still unmet, report the gap. Never change
+code solely to chase points or restart the budget.
 
 ## Reporting
 
