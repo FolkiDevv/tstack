@@ -1,0 +1,38 @@
+# Scored review
+
+Use `FolkiDevv/tstack/review@<full commit SHA>` in a trusted default-branch
+`workflow_run` after pull request CI. The action expects a single owner-authored,
+same-repository PR targeting the default branch. The triggering workflow must
+be `.github/workflows/ci.yml`. The farm also requires `secrets.yml`.
+Supply the job's `GITHUB_TOKEN` and an environment-scoped `ANTHROPIC_KEY`.
+Give Actions read access to actions and contents, write access to issues, pull
+requests and statuses, and permission to approve reviews. Limit the environment
+to the trusted default branch. Keep stale approval dismissal enabled where
+available. No checkout step is needed. The bare Git fetch reads both revisions
+without running project code.
+
+For a new repository, set trusted job variables `REVIEW_BASE`, `REVIEW_PROTECTED`
+(space-separated lowercase glob patterns) and `REVIEW_NOTES`. The common
+protected patterns always apply. PR content cannot supply these settings.
+The service sends the diff, changed paths, title and up to 4,000 characters
+of description to Anthropic. Keep secrets out of PRs. Review is limited to
+320,000 bytes including context. Unsupported changes need manual review.
+The model is Opus 5.5. A second independent request checks proposed blockers.
+Both calls are bounded and the action has no agent tools.
+
+Use the [shared scoring policy](../skills/review/references/policy.md).
+One editable summary reports the scores. Low-impact noise is suppressed.
+The `Scored review` commit status and GitHub approval refer to the current
+head. Check both and the repository's merge requirements. A failed gate
+gives a specific reason. For counterevidence, update the PR description and
+rerun the trusted review on the same head. A rerun withdraws this bot's
+earlier approval. Protected changes need an independent human decision through
+the project's existing manual review process. This action never merges or
+changes branch protection. Never automate a bypass.
+
+The agent's two-pass limit controls edits. Every new head still needs a
+complete CI and policy evaluation. To roll back, revert the caller workflow
+or restore the previous trusted pin. Re-run CI on open changes.
+Run `python3 -B -m unittest discover -s review` from the repository root.
+Refresh existing global skills with `python3 scripts/install-review-skills.py
+~/.codex/skills ~/.claude/skills` and repeat with `--check`.

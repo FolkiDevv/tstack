@@ -1,0 +1,166 @@
+import os
+import unittest
+from unittest.mock import patch
+
+import gate
+
+REPO = "FolkiDevv/Crown"
+HEAD, BASE, PIN = "a" * 40, "b" * 40, "c" * 40
+PR = {"user": {"login": "FolkiDevv"}, "state": "open", "draft": False,
+      "number": 7, "head": {"repo": {"full_name": REPO}, "sha": HEAD},
+      "base": {"repo": {"full_name": REPO}, "sha": BASE, "ref": "develop"},
+      "title": "Handle cancellation", "body": ""}
+RUN = {"path": ".github/workflows/ci.yml", "head_sha": HEAD, "head_repository": PR["head"]["repo"],
+       "pull_requests": [PR], "event": "pull_request", "actor": PR["user"],
+       "id": 13, "run_attempt": 1, "conclusion": "success"}
+EVENT = {"repository": PR["head"]["repo"], "workflow_run": RUN}
+CLAIM = {"path": "worker.go", "line": 2, "trigger": "delayed cancellation", "impact": 8,
+         "confidence": 10, "consequence": "retry escapes cancellation", "evidence": "test",
+         "requirement": False, "private": False}
+
+
+class Decisions(unittest.TestCase):
+    def decide(self, candidate, state="confirmed", **changes):
+        findings = {"covered": ["worker.go"], "findings": [candidate]}
+        second = {"checks": [{"index": 0, "state": state, "finding": {**candidate, **changes}}]}
+        with patch.object(gate, "model", side_effect=[findings, second]):
+            return gate.assess(REPO, ["worker.go"], "diff", PR)
+
+    def test_documentation_never_blocks(self):
+        self.assertEqual(self.decide(dict(CLAIM, impact=3)), ([], []))
+
+    def test_limited_defect(self):
+        self.assertEqual(len(self.decide(dict(CLAIM, impact=6))[1]), 1)
+
+    def test_cancellation(self):
+        self.assertEqual(self.decide(CLAIM)[0][0][0], "Fix")
+
+    def test_counterevidence(self):
+        self.assertEqual(self.decide(CLAIM, "refuted"), ([], []))
+
+    def test_explicit_requirement(self):
+        self.assertEqual(self.decide(dict(CLAIM, impact=5, requirement=True))[0][0][0], "Fix")
+
+    def test_unverified_risk_is_not_a_fix(self):
+        self.assertEqual(self.decide(dict(CLAIM, impact=9), "uncertain", confidence=5)[0][0][0], "Verify")
+        self.assertFalse(self.decide(CLAIM, "uncertain", confidence=5)[0])
+
+    def test_bad_scores(self):
+        for value in (None, False, 0, 11, 8.5, "8"):
+            with self.assertRaises(gate.Block):
+                self.decide(dict(CLAIM, confidence=value))
+
+    def test_partial_coverage(self):
+        with patch.object(gate, "model", return_value={"covered": [], "findings": []}):
+            with self.assertRaises(gate.Block):
+                gate.assess(REPO, ["worker.go"], "diff", PR)
+
+    def test_private_finding_and_markup(self):
+        rendered = gate.render("BLOCK", BASE, HEAD, PIN, [("Fix", dict(CLAIM, private=True))], [])
+        self.assertNotIn("delayed cancellation", rendered)
+        self.assertIn("8/10", rendered)
+        self.assertNotIn("@", gate.display("@someone\n" + chr(96)))
+
+    def test_pin_exception_is_exact(self):
+        text = f"@@\n CROWN_CORE_REPOSITORY=FolkiDevv/CrownDesktop\n-CROWN_CORE_REF={HEAD}\n+CROWN_CORE_REF={PIN}\n"
+        merged = [{"merged_at": "yesterday", "merge_commit_sha": PIN,
+                   "base": {"ref": "dev", "repo": {"full_name": "FolkiDevv/CrownDesktop"}}}]
+        builds = {"workflow_runs": [{"head_branch": "dev", "head_sha": PIN, "conclusion": "success"}]}
+        with patch.object(gate, "github", side_effect=[merged, builds]):
+            self.assertFalse(gate.protected(REPO, ["fork.properties"], text))
+        self.assertTrue(gate.protected(REPO, ["fork.properties", "x.kt"], text))
+        self.assertTrue(gate.protected(REPO, ["fork.properties"], text + "+++ EXTRA\n"))
+        with patch.object(gate, "github", side_effect=[merged, {"workflow_runs": []}]):
+            self.assertTrue(gate.protected(REPO, ["fork.properties"], text))
+
+
+class Publishing(unittest.TestCase):
+    def setUp(self):
+        self.pr = PR
+        self.ci = RUN
+        self.writes = []
+        self.files = ["worker.go"]
+        self.claims = []
+        self.reviews = []
+
+    def github(self, repo, path, body=None, method=None):
+        if body is not None:
+            self.writes.append((path, body))
+            if body.get("event") == "APPROVE":
+                return {"state": "APPROVED", "commit_id": HEAD}
+            return {}
+        if path == "pulls/7":
+            return self.pr
+        if path.startswith("compare/"):
+            return {"status": "ahead", "behind_by": 0}
+        if path.startswith("actions/"):
+            return {"workflow_runs": [self.ci]}
+        if path.startswith("pulls/7/reviews?"):
+            return self.reviews
+        if path.startswith("issues/7/comments?"):
+            return []
+        raise AssertionError(path)
+
+    def execute(self, event=EVENT):
+        with (patch.dict(os.environ, POLICY_REVISION=PIN, GITHUB_RUN_ID="11"),
+              patch.object(gate, "github", side_effect=self.github),
+              patch.object(gate, "diff", return_value=(self.files, "diff")),
+              patch.object(gate, "assess", return_value=(self.claims, []))):
+            gate.run(REPO, event)
+
+    def approvals(self):
+        return [b["commit_id"] for _, b in self.writes if b.get("event") == "APPROVE"]
+
+    def test_exact_head(self):
+        self.execute()
+        self.assertEqual(self.approvals(), [HEAD])
+        self.assertEqual(self.writes[-1][1]["state"], "success")
+
+    def test_protected(self):
+        self.files = [".github/workflows/ci.yml"]
+        self.execute()
+        self.assertFalse(self.approvals())
+        self.assertEqual(self.writes[-1][1]["state"], "failure")
+
+    def test_stale(self):
+        self.pr = dict(PR, head=dict(PR["head"], sha=PIN))
+        self.execute()
+        self.assertEqual(self.writes, [])
+
+    def test_changed_during_review(self):
+        def changed(*args):
+            self.pr = dict(PR, head=dict(PR["head"], sha=PIN))
+            return [], []
+        with (patch.dict(os.environ, POLICY_REVISION=PIN, GITHUB_RUN_ID="11"),
+              patch.object(gate, "github", side_effect=self.github),
+              patch.object(gate, "diff", return_value=(self.files, "diff")),
+              patch.object(gate, "assess", side_effect=changed), self.assertRaises(gate.Block)):
+            gate.run(REPO, EVENT)
+        self.assertFalse(self.approvals())
+
+    def test_approval_withdrawn_only_for_own_marker(self):
+        self.reviews = [{"state": "APPROVED", "user": {"login": gate.BOT}, "body": text, "id": i}
+                        for i, text in enumerate(["unrelated", gate.MARK + "\nprior approval"])]
+        self.claims = [("Fix", CLAIM)]
+        self.execute()
+        self.assertEqual([p for p, _ in self.writes if p.endswith("dismissals")],
+                         ["pulls/7/reviews/1/dismissals"])
+        self.assertFalse(self.approvals())
+
+    def test_bad_source(self):
+        for run in (dict(RUN, actor={"login": "other"}), dict(RUN, pull_requests=[]),
+                    dict(RUN, head_repository={"full_name": "other/Crown"})):
+            with self.assertRaises(gate.Block):
+                self.execute(dict(EVENT, workflow_run=run))
+        self.assertFalse(self.writes)
+
+    def test_red_or_superseded_ci(self):
+        for ci in (dict(RUN, conclusion="failure"), dict(RUN, run_attempt=2)):
+            self.ci = ci
+            with self.assertRaises(gate.Block):
+                self.execute()
+        self.assertFalse(self.approvals())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,10 @@
+name: Scored review
+description: Verify reported regressions and approve the exact CI-tested commit
+runs:
+  using: composite
+  steps:
+    - name: Evaluate the current head
+      shell: bash
+      env:
+        POLICY_REVISION: ${{ github.action_ref }}
+      run: python3 -I "$GITHUB_ACTION_PATH/gate.py"
