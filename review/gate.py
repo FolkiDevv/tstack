@@ -89,7 +89,7 @@ def pages(repo, path):
     raise Block("Too many results to verify completely.")
 
 
-def snapshot(repo, num, sha, base, run):
+def snapshot(repo, num, sha, base, run, *, allow_pending=False):
     pr = github(repo, f"pulls/{num}")
     require(pr["state"] == "open" and not pr["draft"] and
             pr["user"]["login"] == repo.split("/")[0] and
@@ -97,17 +97,23 @@ def snapshot(repo, num, sha, base, run):
             pr["base"]["repo"]["full_name"] == repo and pr["base"]["sha"] == base and
             pr["base"]["ref"] == PROFILES[repo][0],
             "Head, base, author or draft state changed. Run CI on a trusted current PR.")
-    for workflow in (["ci.yml", "secrets.yml"] if repo.endswith("/device-farm") else ["ci.yml"]):
+    workflows = ["ci.yml", "secrets.yml"] if repo.endswith("/device-farm") else ["ci.yml"]
+    # Validate the completed trigger first. The other farm workflow triggers us again when done.
+    for workflow in sorted(workflows, key=lambda w: run["path"] != ".github/workflows/" + w):
         runs = github(repo, f"actions/workflows/{workflow}/runs?event=pull_request&head_sha={sha}&per_page=100")
         current = next((r for r in runs["workflow_runs"] if r["head_repository"] and
                         r["head_repository"]["full_name"] == repo and
                         any(p["number"] == num and p["base"]["sha"] == base and
                             p["head"]["sha"] == sha for p in r["pull_requests"])), None)
-        require(current and current["conclusion"] == "success" and current["head_sha"] == sha and
+        require(current and current["head_sha"] == sha and
                 current["path"] == ".github/workflows/" + workflow and
                 (run["path"] != current["path"] or
                  (current["id"], current["run_attempt"]) == (run["id"], run["run_attempt"])),
-                f"Waiting for successful {workflow} on this head and base.")
+                f"Missing or superseded {workflow} on this head and base.")
+        if (allow_pending and run["path"] != current["path"] and current["conclusion"] is None
+                and current["status"] in ("queued", "in_progress", "waiting", "pending", "requested")):
+            return None
+        require(current["conclusion"] == "success", f"Requires successful {workflow} on this head and base.")
     return pr
 
 
@@ -307,7 +313,9 @@ def run(repo, event):
     status(repo, sha, "pending", "Checking this revision")
     try:
         withdraw(repo, num)
-        pr = snapshot(repo, num, sha, base, workflow)
+        pr = snapshot(repo, num, sha, base, workflow, allow_pending=True)
+        if pr is None:
+            return  # Keep the pending status. No model call or blocking comment.
         comparison = github(repo, f"compare/{base}...{sha}?per_page=1")
         require(comparison["status"] == "ahead" and comparison["behind_by"] == 0,
                 "Update the branch and rerun CI.")

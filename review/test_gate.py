@@ -115,7 +115,7 @@ class Publishing(unittest.TestCase):
         if path.startswith("compare/"):
             return {"status": "ahead", "behind_by": 0}
         if path.startswith("actions/"):
-            return {"workflow_runs": [self.ci]}
+            return {"workflow_runs": [self.secrets if "secrets.yml" in path else self.ci]}
         if path.startswith("pulls/7/reviews?"):
             return self.reviews
         if path.startswith("issues/7/comments?"):
@@ -126,8 +126,9 @@ class Publishing(unittest.TestCase):
         with (patch.dict(os.environ, POLICY_REVISION=PIN, GITHUB_RUN_ID="11"),
               patch.object(gate, "github", side_effect=self.github),
               patch.object(gate, "diff", return_value=(self.files, "diff")),
-              patch.object(gate, "assess", return_value=(self.claims, []))):
-            gate.run(REPO, event)
+              patch.object(gate, "assess", return_value=(self.claims, [])) as assess):
+            gate.run(event["repository"]["full_name"], event)
+            return assess
 
     def approvals(self):
         return [b["commit_id"] for _, b in self.writes if b.get("event") == "APPROVE"]
@@ -142,6 +143,29 @@ class Publishing(unittest.TestCase):
         self.execute()
         self.assertFalse(self.approvals())
         self.assertEqual(self.writes[-1][1]["state"], "failure")
+
+    def test_farm_waits_for_both_workflows_in_either_order(self):
+        repo = {"full_name": "FolkiDevv/device-farm"}
+        self.pr = dict(PR, head=dict(PR["head"], repo=repo), base=dict(PR["base"], repo=repo, ref="main"))
+        ci = dict(RUN, head_repository=repo, pull_requests=[self.pr])
+        secrets = dict(ci, path=".github/workflows/secrets.yml", id=14)
+        for first, last in [(ci, secrets), (secrets, ci)]:
+            with self.subTest(first=first["path"]):
+                self.writes.clear()
+                self.ci, self.secrets = ci, secrets
+                attr = "ci" if last is ci else "secrets"
+                setattr(self, attr, dict(last, status="in_progress", conclusion=None))
+                event = dict(repository=repo, workflow_run=first)
+                self.execute(event).assert_not_called()
+                self.assertEqual([(p, b["state"]) for p, b in self.writes], [(f"statuses/{HEAD}", "pending")])
+                setattr(self, attr, dict(last, status="completed", conclusion="failure"))
+                with self.assertRaises(gate.Block):
+                    self.execute(event)
+                self.assertEqual(self.writes[-2][1]["state"], "failure")
+                self.assertFalse(self.approvals())
+                setattr(self, attr, last)
+                self.execute(dict(repository=repo, workflow_run=last))
+                self.assertEqual(self.approvals(), [HEAD])
 
     def test_stale(self):
         self.pr = dict(PR, head=dict(PR["head"], sha=PIN))
