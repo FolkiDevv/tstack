@@ -18,7 +18,9 @@ The service sends the diff, changed paths, title and up to 4,000 characters
 of description to Anthropic. Keep secrets out of PRs. Review is limited to
 320,000 bytes including context. Unsupported changes need manual review.
 The model is Opus 5.5. A second independent request checks proposed blockers.
-Both calls are bounded and the action has no agent tools.
+Each request allows up to 24,576 output tokens for thinking and the JSON
+response together. A truncated response blocks approval even if its JSON
+parses. The action has no agent tools.
 
 Use the [shared scoring policy](../skills/review/references/policy.md).
 One editable summary reports the scores. Low-impact noise is suppressed.

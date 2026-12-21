@@ -19,6 +19,27 @@ CLAIM = {"path": "worker.go", "line": 2, "trigger": "delayed cancellation", "imp
          "requirement": False, "private": False}
 
 
+@patch.dict(os.environ, ANTHROPIC_KEY="test")
+class ModelResponse(unittest.TestCase):
+    def test_completed_review_after_thinking(self):
+        response = {"stop_reason": "end_turn", "content": [
+            {"type": "thinking"}, {"type": "text", "text": '{"covered":["worker.go"],"findings":[]}'}
+        ]}
+        with patch.object(gate, "request", return_value=response) as request:
+            self.assertEqual(gate.assess(REPO, ["worker.go"], "diff", PR), ([], []))
+            self.assertEqual(request.call_args.args[2]["max_tokens"], 24576)
+
+    def test_incomplete_review_rejected_even_with_valid_json(self):
+        for reason, message in [("max_tokens", "output limit"), ("refusal", "Incomplete model response")]:
+            response = {"stop_reason": reason, "content": [
+                {"type": "text", "text": '{"covered":["worker.go"],"findings":[]}'}
+            ]}
+            with self.subTest(reason=reason), patch.object(gate, "request", return_value=response) as request:
+                with self.assertRaisesRegex(gate.Block, message):
+                    gate.assess(REPO, ["worker.go"], "diff", PR)
+                request.assert_called_once()
+
+
 class Decisions(unittest.TestCase):
     def decide(self, candidate, state="confirmed", **changes):
         findings = {"covered": ["worker.go"], "findings": [candidate]}

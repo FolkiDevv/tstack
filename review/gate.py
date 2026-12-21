@@ -15,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 BOT = "github-actions[bot]"
 MARK = "<!-- tstack-scored-review:v1 -->"
 CONTEXT = "Scored review"
+# Thinking and the final JSON share this budget, even for short findings.
+MAX_OUTPUT_TOKENS = 24576
 SHA = re.compile("[0-9a-f]{40}")
 COMMON = (".github/*", "*codeowners", ".coderabbit.yaml", "*dockerfile*", "*migration*",
           ".gitattributes", ".gitmodules", "agents.md", "claude.md", ".agents/*", ".claude/*",
@@ -179,10 +181,12 @@ def model(repo, task, data):
     require(key, "Missing pr-review environment key.")
     response = request("https://api.anthropic.com/v1/messages",
                        {"x-api-key": key, "anthropic-version": "2023-06-01"},
-                       {"model": "claude-opus-5-5", "max_tokens": 8192,
+                       {"model": "claude-opus-5-5", "max_tokens": MAX_OUTPUT_TOKENS,
                         "system": RUBRIC + "\n" + PROFILES[repo][2] + "\n" + task,
                         "messages": [{"role": "user", "content": json.dumps(data, ensure_ascii=False)}]},
                        timeout=240)
+    require(response["stop_reason"] != "max_tokens",
+            f"Review reached the {MAX_OUTPUT_TOKENS}-token output limit. Split the change or review manually.")
     require(response["stop_reason"] == "end_turn", "Incomplete model response.")
     parts = [p["text"] for p in response["content"] if p["type"] == "text"]
     require(len(parts) == 1, "Missing or ambiguous model output.")
