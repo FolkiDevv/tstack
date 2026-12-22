@@ -15,6 +15,8 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 BOT = "github-actions[bot]"
 MARK = "<!-- tstack-scored-review:v1 -->"
 CONTEXT = "Scored review"
+REPORT_REPO = "FolkiDevv/review-findings"
+REPORT_REPO_ID = 1507097534
 # Thinking and the final JSON share this budget, even for short findings.
 MAX_OUTPUT_TOKENS = 24576
 SHA = re.compile("[0-9a-f]{40}")
@@ -256,16 +258,56 @@ def display(value):
     return chr(96) + " ".join(value.split()).replace(chr(96), "'").replace("@", "＠") + chr(96)
 
 
-def render(result, base, sha, revision, blockers, advice, reason=""):
+def details(f):
+    location = f"{f['path']}:{f['line']}"
+    return (f"{display(location)} — {display(f['trigger'])} → "
+            f"{display(f['consequence'])}. {display(f['evidence'])}")
+
+
+def publish_private(repo, num, base, sha, revision, blockers, advice):
+    findings = [(action, f) for action, f in blockers if f["private"]]
+    findings.extend(("Advisory", f) for f in advice if f["private"])
+    if not findings:
+        return None
+
+    token = os.environ.get("REVIEW_FINDINGS_TOKEN")
+    require(token, "Missing REVIEW_FINDINGS_TOKEN. Configure the pr-review environment and rerun.")
+    headers = {"Authorization": "Bearer " + token, "Accept": "application/vnd.github+json"}
+    url = f"https://api.github.com/repos/{REPORT_REPO}"
+    lines = [f"Source {display(repo)} · PR {num}", f"Head {sha} · base {base} · policy {revision}"]
+    for i, (action, f) in enumerate(findings, 1):
+        lines.extend([f"### {i}. {action} · impact {f['impact']}/10 · confidence {f['confidence']}/10",
+                      details(f), f"Explicit requirement violation: {f['requirement']}"])
+    payload = {"title": f"Scored review · {repo} PR {num} · {sha[:12]}", "body": "\n\n".join(lines)}
+    try:
+        target = request(url, headers)
+        require(target["id"] == REPORT_REPO_ID and target["full_name"] == REPORT_REPO
+                and target["private"] is True and target["visibility"] == "private"
+                and target["has_issues"] is True and not target["archived"],
+                "Private report destination is unavailable or unsafe.")
+        issue = request(url + "/issues", headers, payload)
+        number = issue["number"]
+        require(type(number) is int and number > 0 and
+                issue["html_url"] == f"https://github.com/{REPORT_REPO}/issues/{number}"
+                and issue["body"] == payload["body"], "Incomplete private report.")
+        return number
+    except Exception:
+        # Never pass remote error text, response bodies or credentials to the public summary.
+        raise Block("Could not verify or save the private report. Check repository visibility and "
+                    "REVIEW_FINDINGS_TOKEN access, then rerun.") from None
+
+
+def render(result, base, sha, revision, blockers, advice, reason="", report=None):
     lines = [MARK, f"## Scored review · {result}", f"Head {sha} · base {base} · policy {revision}", reason]
+    index = 0
     for action, f in blockers + [("Advisory", a) for a in advice]:
         label = f"{action} · impact {f['impact']}/10 · confidence {f['confidence']}/10"
         if f["private"]:
-            lines.append(f"- **{label}** — sensitive finding, verify privately.")
+            require(type(report) is int and report > 0, "Missing private report.")
+            index += 1
+            lines.append(f"- **{label}** — [Private finding {index}](https://github.com/{REPORT_REPO}/issues/{report})")
         else:
-            location = f"{f['path']}:{f['line']}"
-            lines.append(f"- **{label}** {display(location)} — {display(f['trigger'])} → "
-                         f"{display(f['consequence'])}. {display(f['evidence'])}")
+            lines.append(f"- **{label}** {details(f)}")
     return "\n\n".join(filter(None, lines))
 
 
@@ -329,8 +371,10 @@ def run(repo, event):
         latest = snapshot(repo, num, sha, base, workflow)
         require((pr["title"], pr["body"]) == (latest["title"], latest["body"]),
                 "PR intent changed during review. Rerun the review.")
+        report = publish_private(repo, num, base, sha, revision, blockers, advice)
+        text = render(decision, base, sha, revision, blockers, advice, reason, report)
         if reason:
-            summary(repo, num, render(decision, base, sha, revision, blockers, advice, reason))
+            summary(repo, num, text)
             status(repo, sha, "failure", reason)
             return
         snapshot(repo, num, sha, base, workflow)
@@ -338,7 +382,7 @@ def run(repo, event):
                         "body": MARK + f"\nScored review passed on {sha} against {base} ({revision})."})
         require(review["state"] == "APPROVED" and review["commit_id"] == sha,
                 "GitHub did not accept the approval.")
-        summary(repo, num, render(decision, base, sha, revision, blockers, advice))
+        summary(repo, num, text)
         snapshot(repo, num, sha, base, workflow)
         status(repo, sha, "success", "Approved on this commit")
     except Exception as exc:

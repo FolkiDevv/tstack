@@ -77,7 +77,7 @@ class Decisions(unittest.TestCase):
                 gate.assess(REPO, ["worker.go"], "diff", PR)
 
     def test_private_finding_and_markup(self):
-        rendered = gate.render("BLOCK", BASE, HEAD, PIN, [("Fix", dict(CLAIM, private=True))], [])
+        rendered = gate.render("BLOCK", BASE, HEAD, PIN, [("Fix", dict(CLAIM, private=True))], [], report=42)
         self.assertNotIn("delayed cancellation", rendered)
         self.assertIn("8/10", rendered)
         self.assertNotIn("@", gate.display("@someone\n" + chr(96)))
@@ -102,6 +102,7 @@ class Publishing(unittest.TestCase):
         self.writes = []
         self.files = ["worker.go"]
         self.claims = []
+        self.advice = []
         self.reviews = []
 
     def github(self, repo, path, body=None, method=None):
@@ -126,7 +127,7 @@ class Publishing(unittest.TestCase):
         with (patch.dict(os.environ, POLICY_REVISION=PIN, GITHUB_RUN_ID="11"),
               patch.object(gate, "github", side_effect=self.github),
               patch.object(gate, "diff", return_value=(self.files, "diff")),
-              patch.object(gate, "assess", return_value=(self.claims, [])) as assess):
+              patch.object(gate, "assess", return_value=(self.claims, self.advice)) as assess):
             gate.run(event["repository"]["full_name"], event)
             return assess
 
@@ -134,7 +135,9 @@ class Publishing(unittest.TestCase):
         return [b["commit_id"] for _, b in self.writes if b.get("event") == "APPROVE"]
 
     def test_exact_head(self):
-        self.execute()
+        with patch.object(gate, "request") as remote:
+            self.execute()
+            remote.assert_not_called()
         self.assertEqual(self.approvals(), [HEAD])
         self.assertEqual(self.writes[-1][1]["state"], "success")
 
@@ -143,6 +146,73 @@ class Publishing(unittest.TestCase):
         self.execute()
         self.assertFalse(self.approvals())
         self.assertEqual(self.writes[-1][1]["state"], "failure")
+
+    def report_api(self, url, headers, body=None):
+        self.assertEqual(headers["Authorization"], "Bearer report-test")
+        if body is None:
+            self.assertEqual(url, "https://api.github.com/repos/FolkiDevv/review-findings")
+            return dict(id=gate.REPORT_REPO_ID, full_name=gate.REPORT_REPO, private=True,
+                        visibility="private", has_issues=True, archived=False)
+        self.assertEqual(url, "https://api.github.com/repos/FolkiDevv/review-findings/issues")
+        self.assertFalse(self.approvals())
+        return dict(body=body["body"], number=42, html_url="https://github.com/FolkiDevv/review-findings/issues/42")
+
+    @patch.dict(os.environ, REVIEW_FINDINGS_TOKEN="report-test")
+    def test_one_private_report_for_mixed_findings(self):
+        self.claims = [("Fix", dict(CLAIM, private=True, path="internal.go"))]
+        self.advice = [dict(CLAIM, impact=5, trigger="public text"),
+                       dict(CLAIM, impact=6, private=True, trigger="hidden text")]
+        with patch.object(gate, "request", side_effect=self.report_api) as api:
+            self.execute()
+        self.assertEqual(api.call_count, 2)
+        report = api.call_args.args[2]["body"]
+        for value in ("internal.go:2", "hidden text", "1. Fix", "2. Advisory", REPO, HEAD, BASE, PIN):
+            self.assertIn(value, report)
+        self.assertNotIn("public text", report)
+        public = str(self.writes)
+        for value in ("internal.go", "hidden text", "report-test"):
+            self.assertNotIn(value, public)
+        self.assertEqual(public.count("https://github.com/FolkiDevv/review-findings/issues/42"), 2)
+        self.assertIn("public text", public)
+        self.assertFalse(self.approvals())
+
+    @patch.dict(os.environ, REVIEW_FINDINGS_TOKEN="report-test")
+    def test_private_advisory_saved_before_approval(self):
+        self.advice = [dict(CLAIM, impact=5, private=True)]
+        with patch.object(gate, "request", side_effect=self.report_api):
+            self.execute()
+        self.assertEqual(self.approvals(), [HEAD])
+        self.assertNotIn(CLAIM["trigger"], str(self.writes))
+        self.assertIn("Private finding 1", str(self.writes))
+
+    @patch.dict(os.environ, REVIEW_FINDINGS_TOKEN="report-test")
+    def test_no_upload_to_wrong_or_public_target(self):
+        self.advice = [dict(CLAIM, private=True)]
+        target = self.report_api("https://api.github.com/repos/FolkiDevv/review-findings",
+                                 {"Authorization": "Bearer report-test"})
+        for change in (dict(id=1), dict(private=False), dict(visibility="public"),
+                       dict(full_name="another/repo"), dict(archived=True), dict(has_issues=False)):
+            with self.subTest(change=change), patch.object(gate, "request", return_value=target | change) as api:
+                with self.assertRaises(gate.Block):
+                    self.execute()
+                api.assert_called_once()
+                self.assertEqual(self.writes[-2][1]["state"], "failure")
+                self.assertFalse(self.approvals())
+
+    def test_private_delivery_failure_is_safe(self):
+        self.advice = [dict(CLAIM, private=True)]
+        for token in ("", "report-test"):
+            with patch.dict(os.environ, REVIEW_FINDINGS_TOKEN=token), patch.object(gate, "request") as api:
+                if token:
+                    target = self.report_api("https://api.github.com/repos/FolkiDevv/review-findings",
+                                             {"Authorization": "Bearer report-test"})
+                    api.side_effect = [target, gate.Block("report-test " + CLAIM["trigger"])]
+                with self.assertRaises(gate.Block):
+                    self.execute()
+                self.assertEqual(api.call_count, 2 if token else 0)
+                self.assertFalse(self.approvals())
+                self.assertNotIn("report-test", str(self.writes))
+                self.assertNotIn(CLAIM["trigger"], str(self.writes))
 
     def test_farm_waits_for_both_workflows_in_either_order(self):
         repo = {"full_name": "FolkiDevv/device-farm"}

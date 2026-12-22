@@ -4,7 +4,8 @@ Use `FolkiDevv/tstack/review@<full commit SHA>` in a trusted default-branch
 `workflow_run` after pull request CI. The action expects a single owner-authored,
 same-repository PR targeting the default branch. The triggering workflow must
 be `.github/workflows/ci.yml`. The farm also requires `secrets.yml`.
-Supply the job's `GITHUB_TOKEN` and an environment-scoped `ANTHROPIC_KEY`.
+Supply the job's `GITHUB_TOKEN` and the environment secrets `ANTHROPIC_KEY`
+and `REVIEW_FINDINGS_TOKEN` only to the pinned review step.
 Give Actions read access to actions and contents, write access to issues, pull
 requests and statuses, and permission to approve reviews. Limit the environment
 to the trusted default branch. Keep stale approval dismissal enabled where
@@ -21,6 +22,27 @@ The model is Opus 5.5. A second independent request checks proposed blockers.
 Each request allows up to 24,576 output tokens for thinking and the JSON
 response together. A truncated response blocks approval even if its JSON
 parses. The action has no agent tools.
+
+## Private reports
+
+Create a fine-grained GitHub token restricted to the private
+`FolkiDevv/review-findings` repository with Issues read/write and the
+default Metadata read permission. Store it as `REVIEW_FINDINGS_TOKEN`
+in each project's branch-restricted `pr-review` environment. Rotate it
+there before expiry. Everyone with read access to the report repository
+can see findings from all projects. Keep it private and owner-only.
+
+When a review contains sensitive findings, the action checks the destination's
+identity and visibility, then creates one private issue for that run before
+approval. The PR links each numbered finding to the issue. Only its disposition
+and scores are shown publicly. The issue contains the source PR number, commit
+IDs and the location, trigger, consequence and evidence for each private item.
+No full diff or model transcript is attached. Reruns can produce new reports.
+If delivery fails, approval stops. Check the environment secret, token expiry,
+Issues permission and destination visibility, then rerun the trusted review.
+Never paste private findings into a public reply or CI log.
+
+## Decisions
 
 Use the [shared scoring policy](../skills/review/references/policy.md).
 One editable summary reports the scores. Low-impact noise is suppressed.
