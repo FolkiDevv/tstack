@@ -7,7 +7,7 @@ import gate
 REPO = "FolkiDevv/Crown"
 HEAD, BASE, PIN = "a" * 40, "b" * 40, "c" * 40
 PR = {"user": {"login": "FolkiDevv"}, "state": "open", "draft": False,
-      "number": 7, "head": {"repo": {"full_name": REPO}, "sha": HEAD},
+      "number": 7, "head": {"repo": {"full_name": REPO}, "sha": HEAD, "ref": "feature"},
       "base": {"repo": {"full_name": REPO}, "sha": BASE, "ref": "develop"},
       "title": "Handle cancellation", "body": ""}
 RUN = {"path": ".github/workflows/ci.yml", "head_sha": HEAD, "head_repository": PR["head"]["repo"],
@@ -95,6 +95,66 @@ class Decisions(unittest.TestCase):
             self.assertTrue(gate.protected(REPO, ["fork.properties"], text))
 
 
+def merged(sha, **changes):
+    return {"merged_at": "yesterday", "merge_commit_sha": sha,
+            "base": {"ref": "develop", "repo": {"full_name": REPO}}, **changes}
+
+
+class Release(unittest.TestCase):
+    """HEAD <- MID <- the last release. SIDE came in as the second parent of HEAD."""
+    MID, SIDE, LAST = "d" * 40, "e" * 40, "f" * 40
+
+    def setUp(self):
+        self.extra = []
+        self.commits = [{"sha": self.SIDE, "parents": [{"sha": self.LAST}]},
+                        {"sha": self.MID, "parents": [{"sha": self.LAST}]},
+                        {"sha": HEAD, "parents": [{"sha": self.MID}, {"sha": self.SIDE}]}]
+        self.total = 3
+        self.pulls = {HEAD: [merged(HEAD)], self.MID: [merged(self.MID)]}
+
+    def github(self, repo, path, body=None, method=None):
+        if path.startswith(f"compare/{HEAD}...{BASE}?"):
+            return {"files": self.extra}
+        if path.startswith(f"compare/{BASE}...{HEAD}?"):
+            page = int(path.rsplit("=", 1)[1])
+            return {"total_commits": self.total, "commits": self.commits[(page - 1) * 2:page * 2]}
+        return self.pulls[path.split("/")[1]]
+
+    def count(self):
+        with patch.object(gate, "github", side_effect=self.github):
+            return gate.released(REPO, BASE, HEAD)
+
+    def test_every_change_has_its_own_pr(self):
+        self.assertEqual(self.count(), 2)
+
+    def test_change_without_its_own_merged_pr(self):
+        for pulls in ([], [merged(self.MID, merged_at=None)], [merged(HEAD)],
+                      [merged(self.MID, base={"ref": "main", "repo": {"full_name": REPO}})],
+                      [merged(self.MID, base={"ref": "develop", "repo": {"full_name": "other/Crown"}})]):
+            self.pulls[self.MID] = pulls
+            with self.subTest(pulls=pulls), self.assertRaisesRegex(gate.Block, "its own PR"):
+                self.count()
+
+    def test_hotfix_not_merged_back(self):
+        self.extra = [{"filename": "worker.go"}]
+        with self.assertRaisesRegex(gate.Block, "Merge them back"):
+            self.count()
+
+    def test_unread_commits(self):
+        self.total = 4
+        with self.assertRaisesRegex(gate.Block, "every release commit"):
+            self.count()
+
+    def test_only_the_source_branch_into_main(self):
+        for repo, head, base, expected in [
+                (REPO, "develop", "main", True), (REPO, "hotfix/x", "main", False),
+                (REPO, "main", "develop", False), (REPO, "feature", "develop", False),
+                ("FolkiDevv/CrownDesktop", "dev", "main", True),
+                ("FolkiDevv/device-farm", "main", "main", False)]:
+            with self.subTest(repo=repo, head=head, base=base):
+                self.assertIs(gate.is_release(repo, {"head": {"ref": head}, "base": {"ref": base}}), expected)
+
+
 class Publishing(unittest.TestCase):
     def setUp(self):
         self.pr = PR
@@ -140,6 +200,40 @@ class Publishing(unittest.TestCase):
             remote.assert_not_called()
         self.assertEqual(self.approvals(), [HEAD])
         self.assertEqual(self.writes[-1][1]["state"], "success")
+
+    def release(self, source="develop"):
+        self.pr = {**PR, "head": {**PR["head"], "ref": source}, "base": {**PR["base"], "ref": "main"}}
+
+    def test_release_approved_without_model_review(self):
+        self.release()
+        self.files = ["fork.properties"]
+        with patch.object(gate, "released", return_value=3) as released:
+            self.execute().assert_not_called()
+        released.assert_called_once_with(REPO, BASE, HEAD)
+        self.assertEqual(self.approvals(), [HEAD])
+        self.assertTrue(any("Release. 3 change(s)" in b.get("body", "") for _, b in self.writes))
+        self.assertEqual(self.writes[-1][1]["state"], "success")
+
+    def test_release_blocked(self):
+        self.release()
+        with patch.object(gate, "released", side_effect=gate.Block("unreviewed")):
+            with self.assertRaises(gate.Block):
+                self.execute()
+        self.assertEqual(self.approvals(), [])
+        self.assertTrue(any(b.get("state") == "failure" for _, b in self.writes))
+
+    def test_release_needs_green_ci(self):
+        self.release()
+        self.ci = {**RUN, "conclusion": "failure"}
+        with patch.object(gate, "released", return_value=3), self.assertRaises(gate.Block):
+            self.execute()
+        self.assertEqual(self.approvals(), [])
+
+    def test_hotfix_into_main_still_manual(self):
+        self.release("hotfix/x")
+        with self.assertRaises(gate.Block):
+            self.execute()
+        self.assertEqual(self.approvals(), [])
 
     def test_protected(self):
         self.files = [".github/workflows/ci.yml"]

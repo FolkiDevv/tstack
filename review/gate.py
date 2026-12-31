@@ -17,6 +17,7 @@ MARK = "<!-- tstack-scored-review:v1 -->"
 CONTEXT = "Scored review"
 REPORT_REPO = "FolkiDevv/review-findings"
 REPORT_REPO_ID = 1507097534
+RELEASE_BASE = "main"
 # Thinking and the final JSON share this budget, even for short findings.
 MAX_OUTPUT_TOKENS = 24576
 SHA = re.compile("[0-9a-f]{40}")
@@ -91,13 +92,18 @@ def pages(repo, path):
     raise Block("Too many results to verify completely.")
 
 
+def is_release(repo, pr):
+    source = PROFILES[repo][0]
+    return source != RELEASE_BASE and (pr["head"]["ref"], pr["base"]["ref"]) == (source, RELEASE_BASE)
+
+
 def snapshot(repo, num, sha, base, run, *, allow_pending=False):
     pr = github(repo, f"pulls/{num}")
     require(pr["state"] == "open" and not pr["draft"] and
             pr["user"]["login"] == repo.split("/")[0] and
             pr["head"]["repo"]["full_name"] == repo and pr["head"]["sha"] == sha and
             pr["base"]["repo"]["full_name"] == repo and pr["base"]["sha"] == base and
-            pr["base"]["ref"] == PROFILES[repo][0],
+            (pr["base"]["ref"] == PROFILES[repo][0] or is_release(repo, pr)),
             "Head, base, author or draft state changed. Run CI on a trusted current PR.")
     workflows = ["ci.yml", "secrets.yml"] if repo.endswith("/device-farm") else ["ci.yml"]
     # Validate the completed trigger first. The other farm workflow triggers us again when done.
@@ -117,6 +123,31 @@ def snapshot(repo, num, sha, base, run, *, allow_pending=False):
             return None
         require(current["conclusion"] == "success", f"Requires successful {workflow} on this head and base.")
     return pr
+
+
+def released(repo, base, sha):
+    """Count the changes in a release. Each must be the merge of its own PR into the source branch."""
+    source = PROFILES[repo][0]
+    # Release merge commits exist only on the base, so it is always "behind". Its content must not be.
+    extra = github(repo, f"compare/{sha}...{base}?per_page=1")
+    require(extra["files"] == [], f"{RELEASE_BASE} has changes that {source} lacks. Merge them back first.")
+    commits = {}
+    for page in range(1, 51):
+        part = github(repo, f"compare/{base}...{sha}?per_page=100&page={page}")
+        commits.update((c["sha"], c) for c in part["commits"])
+        if len(commits) >= part["total_commits"] or not part["commits"]:
+            break
+    require(len(commits) == part["total_commits"] and sha in commits, "Could not read every release commit.")
+    # First parents are the source branch itself. Other parents arrived inside a merged PR.
+    count = 0
+    while sha in commits:
+        require(any(p["merged_at"] and p["merge_commit_sha"] == sha and p["base"]["ref"] == source
+                    and p["base"]["repo"]["full_name"] == repo
+                    for p in github(repo, f"commits/{sha}/pulls")),
+                f"Commit {sha[:12]} did not reach {source} through its own PR. Obtain explicit owner review.")
+        count += 1
+        sha = commits[sha]["parents"][0]["sha"]
+    return count
 
 
 def diff(repo, base, sha):
@@ -358,12 +389,17 @@ def run(repo, event):
         pr = snapshot(repo, num, sha, base, workflow, allow_pending=True)
         if pr is None:
             return  # Keep the pending status. No model call or blocking comment.
-        comparison = github(repo, f"compare/{base}...{sha}?per_page=1")
-        require(comparison["status"] == "ahead" and comparison["behind_by"] == 0,
-                "Update the branch and rerun CI.")
-        names, patch = diff(repo, base, sha)
-        manual = protected(repo, names, patch)
-        blockers, advice = assess(repo, names, patch, pr)
+        blockers, advice, manual, note = [], [], False, ""
+        if is_release(repo, pr):
+            note = (f"Release. {released(repo, base, sha)} change(s), each merged into "
+                    f"{PROFILES[repo][0]} through its own PR. The combined diff was not reviewed again.")
+        else:
+            comparison = github(repo, f"compare/{base}...{sha}?per_page=1")
+            require(comparison["status"] == "ahead" and comparison["behind_by"] == 0,
+                    "Update the branch and rerun CI.")
+            names, patch = diff(repo, base, sha)
+            manual = protected(repo, names, patch)
+            blockers, advice = assess(repo, names, patch, pr)
         reason = "Protected change. Obtain explicit owner review." if manual else ""
         if blockers:
             reason = "Resolve verified failures or supply the missing evidence. " + reason
@@ -372,7 +408,7 @@ def run(repo, event):
         require((pr["title"], pr["body"]) == (latest["title"], latest["body"]),
                 "PR intent changed during review. Rerun the review.")
         report = publish_private(repo, num, base, sha, revision, blockers, advice)
-        text = render(decision, base, sha, revision, blockers, advice, reason, report)
+        text = render(decision, base, sha, revision, blockers, advice, reason or note, report)
         if reason:
             summary(repo, num, text)
             status(repo, sha, "failure", reason)
