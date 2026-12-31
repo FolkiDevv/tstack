@@ -24,6 +24,7 @@ not.
 | `babysit-pr` | "babysit" | Watches a PR through CI and review bots, and fixes the real findings. |
 | `modernize` | "modernize" | Rebases an old PR and decides if it should still exist. |
 | `catch-up` | "catch up" | Gets you back into an old thread: drops and cleans up obsolete work, or modernizes it and summarizes where it stands. |
+| `migrate-all-to-another-machine` | "migrate all" | Moves every running T3 Code thread to another of your machines, for when one is about to sleep. |
 | `leaving-pr-comments` | (automatic) | Formats comments that an agent posts on your behalf. |
 
 All review loops and council use the [shared scoring policy](skills/review/references/policy.md).
@@ -56,6 +57,7 @@ cp -R tstack/skills/* ~/.codex/skills/    # Codex
   on other providers' models. T3 Code does this with `delegate_task`. Otherwise
   you need a harness that can run those models. The Neon loops run Gemini Neon
   through Antigravity.
+- `migrate-all-to-another-machine` needs T3 Code with a second machine linked.
 - `opus-loop` and `opus-security-loop` need a subagent that runs Claude Opus
   5.5 at high reasoning effort: `delegate_task` in T3 Code, or the `Agent`
   tool in Claude Code.

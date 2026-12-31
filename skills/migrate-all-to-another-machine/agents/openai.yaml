@@ -1,0 +1,4 @@
+interface:
+  display_name: "Migrate All to Another Machine"
+  short_description: "Move every running thread to another machine"
+  default_prompt: "Use $migrate-all-to-another-machine to move all running threads to my other machine."
