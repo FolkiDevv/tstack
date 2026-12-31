@@ -2,8 +2,8 @@
 
 Use `FolkiDevv/tstack/review@<full commit SHA>` in a trusted default-branch
 `workflow_run` after pull request CI. The action expects a single owner-authored,
-same-repository PR targeting the default branch. The triggering workflow must
-be `.github/workflows/ci.yml`. The farm also requires `secrets.yml`.
+same-repository PR targeting the default branch, or a [release PR](#release-prs).
+The triggering workflow must be `.github/workflows/ci.yml`. The farm also requires `secrets.yml`.
 Supply the job's `GITHUB_TOKEN` and the environment secrets `ANTHROPIC_KEY`
 and `REVIEW_FINDINGS_TOKEN` only to the pinned review step.
 Give Actions read access to actions and contents, write access to issues, pull
@@ -22,6 +22,21 @@ The model is Opus 5.5. A second independent request checks proposed blockers.
 Each request allows up to 24,576 output tokens for thinking and the JSON
 response together. A truncated response blocks approval even if its JSON
 parses. The action has no agent tools.
+
+## Release PRs
+
+When the default branch is not `main`, a PR from it into `main` is a release.
+Its changes already went through their own PRs, so the action checks where they
+came from and sends nothing to the model. It approves when:
+
+- CI passed on the current head;
+- every commit on the default branch since the last release is the merge of
+  its own PR into that branch;
+- `main` has no content that the default branch lacks.
+
+Size, binary and protected-path limits do not apply. A direct push or a hotfix
+that was not merged back blocks the release. A PR into `main` from any other
+branch still needs manual review.
 
 ## Private reports
 
